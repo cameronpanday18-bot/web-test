@@ -34,6 +34,35 @@ function textOf(message) {
   return message.content.filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+// Build the user message: each PDF goes in as a document block Claude reads
+// directly (text, diagrams and images). A PDF whose file is no longer stored
+// falls back to its extracted text.
+function lectureContent(source, pdfs, ask) {
+  const blocks = [];
+  const textParts = [];
+  const sentPdfs = [];
+  for (const pdf of pdfs) {
+    if (pdf.data) {
+      blocks.push({
+        type: "document",
+        source: { type: "base64", media_type: "application/pdf", data: pdf.data },
+        title: pdf.name,
+      });
+      sentPdfs.push(pdf.name);
+    } else if (pdf.text) {
+      textParts.push(`--- ${pdf.name} (text extracted from PDF) ---\n${pdf.text}`);
+    }
+  }
+  if (source) textParts.unshift(source);
+  let intro = "";
+  if (sentPdfs.length) {
+    intro = `The attached PDF${sentPdfs.length > 1 ? "s are" : " is"} part of the lecture material (${sentPdfs.join(", ")}). Read every page, including diagrams, charts, equations and images.\n\n`;
+  }
+  const notes = textParts.length ? `<lecture_notes>\n${textParts.join("\n\n")}\n</lecture_notes>\n\n` : "";
+  blocks.push({ type: "text", text: `${intro}${notes}${ask}` });
+  return blocks;
+}
+
 export function friendlyError(err) {
   if (err instanceof Anthropic.AuthenticationError) return "Your API key was rejected. Check it in Settings.";
   if (err instanceof Anthropic.PermissionDeniedError) return "Your API key doesn't have access to this model. Try another model in Settings.";
@@ -71,7 +100,7 @@ Rules:
 - Use **bold** for important terms the first time they appear.
 - Write the notes only: no preamble or sign-off.`;
 
-export async function generateNotes({ apiKey, model, source, focus, detail, onText }) {
+export async function generateNotes({ apiKey, model, source, pdfs = [], focus, detail, onText }) {
   const client = makeClient(apiKey);
   const focusLine = focus
     ? `Focus the notes on this topic: "${focus}". Cover other material only where it is needed to understand that topic.`
@@ -84,7 +113,7 @@ export async function generateNotes({ apiKey, model, source, focus, detail, onTe
     messages: [
       {
         role: "user",
-        content: `<lecture_notes>\n${source}\n</lecture_notes>\n\nWrite ${DETAIL[detail] || DETAIL.comprehensive}. ${focusLine}`,
+        content: lectureContent(source, pdfs, `Write ${DETAIL[detail] || DETAIL.comprehensive}. ${focusLine}`),
       },
     ],
   });
@@ -119,7 +148,7 @@ const QUIZ_SCHEMA = {
           correct_index: { type: "integer", description: "Index into options of the correct one; -1 for short_answer" },
           model_answer: { type: "string", description: "The full correct answer in 1-3 sentences" },
           explanation: { type: "string", description: "Why the answer is right and, for multiple choice, why the tempting wrong options are wrong" },
-          source_quote: { type: "string", description: "A short verbatim quote from the lecture notes that supports the answer" },
+          source_quote: { type: "string", description: "A short verbatim quote from the lecture material that supports the answer, followed by its page in brackets if it came from a PDF, e.g. (p. 4)" },
         },
       },
     },
@@ -136,7 +165,7 @@ Rules:
 - Short answer: options is an empty array and correct_index is -1; the model_answer lists the points a marker would look for.
 - Don't repeat questions, and spread them across the material.`;
 
-export async function generateQuiz({ apiKey, model, source, focus, numQuestions, difficulty, types, avoid = [] }) {
+export async function generateQuiz({ apiKey, model, source, pdfs = [], focus, numQuestions, difficulty, types, avoid = [] }) {
   const client = makeClient(apiKey);
   const typeNames = { multiple_choice: "multiple choice", true_false: "true/false", short_answer: "short answer" };
   const diff = difficulty === "mixed"
@@ -154,7 +183,7 @@ export async function generateQuiz({ apiKey, model, source, focus, numQuestions,
       format: { type: "json_schema", schema: QUIZ_SCHEMA },
     },
     system: QUIZ_SYSTEM,
-    messages: [{ role: "user", content: `<lecture_notes>\n${source}\n</lecture_notes>\n\n${ask}` }],
+    messages: [{ role: "user", content: lectureContent(source, pdfs, ask) }],
   });
   const message = await stream.finalMessage();
   checkStop(message);

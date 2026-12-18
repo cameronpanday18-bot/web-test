@@ -1,5 +1,6 @@
 import { generateNotes, generateQuiz, friendlyError } from "./ai.js";
 import { renderMarkdown, escapeHtml } from "./markdown.js";
+import { readPdf, savePdfData, loadPdfData, deletePdfData, MAX_PDF_BYTES, MAX_PDF_PAGES } from "./pdf.js";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -9,10 +10,15 @@ const LS = { key: "sf.apiKey", model: "sf.model", library: "sf.library", draft: 
 // ---------- state ----------
 let current = newSession();
 let busy = false;
+// PDFs attached on the input tab: { id, name, size, pages, words, text, data? }.
+// `data` (the file as base64) lives in IndexedDB; everything else is saved
+// with the draft and the library.
+let attachments = [];
 
 function newSession() {
-  return { id: crypto.randomUUID(), created: Date.now(), title: "", focus: "", source: "", notes: "", quiz: null, answers: {} };
+  return { id: crypto.randomUUID(), created: Date.now(), title: "", focus: "", source: "", pdfs: [], notes: "", quiz: null, answers: {} };
 }
+const pdfMeta = (a) => ({ id: a.id, name: a.name, size: a.size, pages: a.pages, words: a.words, text: a.text });
 
 // ---------- tabs ----------
 function showView(name) {
@@ -50,25 +56,103 @@ function credentials() {
 
 // ---------- input ----------
 const sourceEl = $("#source");
+const typedWords = () => (sourceEl.value.trim() ? sourceEl.value.trim().split(/\s+/).length : 0);
 function updateCount() {
-  const words = sourceEl.value.trim() ? sourceEl.value.trim().split(/\s+/).length : 0;
-  $("#charCount").textContent = `${words.toLocaleString()} word${words === 1 ? "" : "s"}`;
+  const words = typedWords() + attachments.reduce((n, a) => n + a.words, 0);
+  const pages = attachments.reduce((n, a) => n + a.pages, 0);
+  $("#charCount").textContent = `${words.toLocaleString()} word${words === 1 ? "" : "s"}` +
+    (pages ? ` · ${pages} PDF page${pages === 1 ? "" : "s"}` : "");
 }
-sourceEl.addEventListener("input", () => {
+function saveDraft() {
+  localStorage.setItem(LS.draft, JSON.stringify({
+    title: $("#title").value, focus: $("#focus").value, source: sourceEl.value, pdfs: attachments.map(pdfMeta),
+  }));
+}
+sourceEl.addEventListener("input", () => { updateCount(); saveDraft(); });
+["#title", "#focus"].forEach((s) => $(s).addEventListener("input", saveDraft));
+
+const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+function renderPdfList() {
+  $("#pdfList").innerHTML = attachments.map((a) => {
+    const scanned = a.pages && a.words / a.pages < 5;
+    const meta = a.missing
+      ? `<span class="pmeta warn">The file is no longer stored in this browser, so only its extracted text will be used. Upload it again to include diagrams.</span>`
+      : `<span class="pmeta">${a.pages} page${a.pages === 1 ? "" : "s"} · ${fmtSize(a.size)} · ${
+          scanned ? "little text found (scanned or image slides), Claude will read the pages as images"
+                  : `${a.words.toLocaleString()} words, Claude also sees diagrams and images`}</span>`;
+    return `<li class="pdf-item"><span class="icon" aria-hidden="true">📕</span>
+      <div class="grow"><div class="pname">${escapeHtml(a.name)}</div>${meta}</div>
+      <button type="button" class="secondary small" data-remove-pdf="${a.id}" aria-label="Remove ${escapeHtml(a.name)}">Remove</button></li>`;
+  }).join("");
+  $$("[data-remove-pdf]").forEach((b) => b.addEventListener("click", () => {
+    attachments = attachments.filter((a) => a.id !== b.dataset.removePdf);
+    if (!pdfInLibrary(b.dataset.removePdf)) deletePdfData(b.dataset.removePdf);
+    renderPdfList();
+    updateCount();
+    saveDraft();
+  }));
+}
+
+async function addFiles(files) {
+  const status = $("#inputStatus");
+  const problems = [];
+  const texts = [];
+  for (const file of files) {
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      const t = await file.text();
+      texts.push(files.length > 1 ? `--- ${file.name} ---\n${t}` : t);
+      continue;
+    }
+    const used = attachments.reduce((n, a) => n + a.size, 0);
+    if (used + file.size > MAX_PDF_BYTES) {
+      problems.push(`${file.name} is too big: PDFs can add up to ${fmtSize(MAX_PDF_BYTES)} in total.`);
+      continue;
+    }
+    try {
+      setStatus(status, `Reading ${file.name}…`, "busy");
+      const pdf = await readPdf(file, (n, total) => setStatus(status, `Reading ${file.name}: page ${n} of ${total}…`, "busy"));
+      if (pdf.pages > MAX_PDF_PAGES) {
+        problems.push(`${file.name} has ${pdf.pages} pages; the limit is ${MAX_PDF_PAGES}.`);
+        continue;
+      }
+      await savePdfData(pdf.id, pdf.data);
+      attachments.push(pdf);
+    } catch (err) {
+      console.error(err);
+      problems.push(`Couldn't read ${file.name}. Is it a valid, unlocked PDF?`);
+    }
+  }
+  if (texts.length) {
+    const joined = texts.join("\n\n");
+    sourceEl.value = sourceEl.value.trim() ? `${sourceEl.value}\n\n${joined}` : joined;
+  }
+  if (!$("#title").value && files[0]) $("#title").value = files[0].name.replace(/\.[^.]+$/, "");
+  setStatus(status, problems.join(" "), problems.length ? "error" : "");
+  renderPdfList();
   updateCount();
-  localStorage.setItem(LS.draft, JSON.stringify({ title: $("#title").value, focus: $("#focus").value, source: sourceEl.value }));
-});
-["#title", "#focus"].forEach((s) => $(s).addEventListener("input", () => sourceEl.dispatchEvent(new Event("input"))));
+  saveDraft();
+}
 
 $("#fileInput").addEventListener("change", async (e) => {
   const files = [...e.target.files];
-  const texts = await Promise.all(files.map((f) => f.text()));
-  const joined = texts.map((t, i) => (files.length > 1 ? `--- ${files[i].name} ---\n${t}` : t)).join("\n\n");
-  sourceEl.value = sourceEl.value.trim() ? `${sourceEl.value}\n\n${joined}` : joined;
-  if (!$("#title").value && files[0]) $("#title").value = files[0].name.replace(/\.[^.]+$/, "");
-  sourceEl.dispatchEvent(new Event("input"));
   e.target.value = "";
+  await addFiles(files);
 });
+sourceEl.addEventListener("dragover", (e) => { e.preventDefault(); sourceEl.classList.add("dragover"); });
+sourceEl.addEventListener("dragleave", () => sourceEl.classList.remove("dragover"));
+sourceEl.addEventListener("drop", (e) => {
+  sourceEl.classList.remove("dragover");
+  if (!e.dataTransfer?.files?.length) return; // plain dropped text: let the browser insert it
+  e.preventDefault();
+  addFiles([...e.dataTransfer.files]);
+});
+
+// The PDFs to send: the stored file where we still have it, else its text.
+async function pdfsForRequest(list) {
+  return Promise.all(list.map(async (a) => ({ name: a.name, text: a.text, data: a.data || (await loadPdfData(a.id)) })));
+}
 
 function setStatus(el, msg, kind = "") {
   el.textContent = msg;
@@ -77,13 +161,15 @@ function setStatus(el, msg, kind = "") {
 
 function readInput() {
   const source = sourceEl.value.trim();
-  if (source.split(/\s+/).length < 20) {
-    setStatus($("#inputStatus"), "Paste some lecture notes first (at least a few sentences).", "error");
+  if (!attachments.length && typedWords() < 20) {
+    setStatus($("#inputStatus"), "Paste some lecture notes or upload a PDF first.", "error");
     return null;
   }
-  // A changed source text starts a new study set; same text keeps adding to the current one.
-  if (source !== current.source) current = newSession();
+  // Changed material starts a new study set; the same material keeps adding to the current one.
+  const ids = attachments.map((a) => a.id).join();
+  if (source !== current.source || ids !== (current.pdfs || []).map((p) => p.id).join()) current = newSession();
   current.source = source;
+  current.pdfs = attachments.map(pdfMeta);
   current.title = $("#title").value.trim();
   current.focus = $("#focus").value.trim();
   return current;
@@ -113,6 +199,7 @@ async function runNotes() {
     const notes = await generateNotes({
       ...creds,
       source: session.source,
+      pdfs: await pdfsForRequest(session.pdfs || []),
       focus: session.focus,
       detail: $("#detail").value,
       onText: (snapshot) => {
@@ -180,7 +267,7 @@ function quizOptions() {
 async function runQuiz({ fresh = false } = {}) {
   const creds = credentials();
   const session = creds && (fresh ? current : readInput());
-  if (!session || !session.source) return false;
+  if (!session || !(session.source || session.pdfs?.length)) return false;
   const avoid = fresh && session.quiz ? session.quiz.questions.map((q) => q.question) : [];
   setBusy(true);
   showView("quiz");
@@ -191,7 +278,9 @@ async function runQuiz({ fresh = false } = {}) {
   setStatus($("#quizStatus"), "Writing your quiz… this can take a minute.", "busy");
   setStatus($("#inputStatus"), "");
   try {
-    const quiz = await generateQuiz({ ...creds, source: session.source, focus: session.focus, avoid, ...quizOptions() });
+    const quiz = await generateQuiz({
+      ...creds, source: session.source, pdfs: await pdfsForRequest(session.pdfs || []), focus: session.focus, avoid, ...quizOptions(),
+    });
     session.quiz = quiz;
     session.answers = {};
     if (!session.title) session.title = quiz.title;
@@ -363,6 +452,15 @@ $("#genBothBtn").addEventListener("click", async () => {
 });
 
 // ---------- library ----------
+function pdfInLibrary(id) {
+  return loadLibrary().some((e) => (e.pdfs || []).some((p) => p.id === id));
+}
+// Delete stored PDF files that nothing (library or input tab) uses any more.
+function cleanupPdfs(ids) {
+  for (const id of ids) {
+    if (!pdfInLibrary(id) && !attachments.some((a) => a.id === id)) deletePdfData(id);
+  }
+}
 function loadLibrary() {
   try { return JSON.parse(localStorage.getItem(LS.library)) || []; } catch { return []; }
 }
@@ -383,7 +481,8 @@ function renderLibrary() {
   const ul = $("#libraryList");
   if (!lib.length) { ul.innerHTML = '<li class="muted">Nothing saved yet.</li>'; return; }
   ul.innerHTML = lib.map((e) => {
-    const parts = [e.notes ? "study notes" : "", e.quiz ? `${e.quiz.questions.length}-question quiz` : ""].filter(Boolean).join(" + ");
+    const parts = [e.notes ? "study notes" : "", e.quiz ? `${e.quiz.questions.length}-question quiz` : ""].filter(Boolean).join(" + ") +
+      ((e.pdfs || []).length ? ` · from ${e.pdfs.map((p) => p.name).join(", ")}` : "");
     return `<li>
       <div><div class="ltitle">${escapeHtml(e.title || "Untitled")}</div>
       <div class="lmeta">${escapeHtml(parts || "notes only")} · ${new Date(e.updated || e.created).toLocaleString()}</div></div>
@@ -394,7 +493,10 @@ function renderLibrary() {
   }).join("");
   ul.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openEntry(b.dataset.open)));
   ul.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
-    localStorage.setItem(LS.library, JSON.stringify(loadLibrary().filter((e) => e.id !== b.dataset.del)));
+    const lib = loadLibrary();
+    const gone = lib.find((e) => e.id === b.dataset.del);
+    localStorage.setItem(LS.library, JSON.stringify(lib.filter((e) => e.id !== b.dataset.del)));
+    cleanupPdfs((gone?.pdfs || []).map((p) => p.id));
     renderLibrary();
   }));
 }
@@ -405,21 +507,41 @@ function openEntry(id) {
   $("#title").value = current.title;
   $("#focus").value = current.focus || "";
   sourceEl.value = current.source;
-  updateCount();
+  restoreAttachments(current.pdfs || []);
+  saveDraft();
   renderNotes();
   renderQuiz();
   showView(current.notes ? "notes" : "quiz");
 }
 $("#clearLibraryBtn").addEventListener("click", () => {
   if (confirm("Delete everything in your library? This can't be undone.")) {
+    const ids = loadLibrary().flatMap((e) => (e.pdfs || []).map((p) => p.id));
     localStorage.removeItem(LS.library);
+    cleanupPdfs(ids);
     renderLibrary();
   }
 });
 
+// Put saved PDFs back on the input tab and flag any whose file is gone.
+function restoreAttachments(list) {
+  attachments = list.map((p) => ({ ...p }));
+  renderPdfList();
+  updateCount();
+  attachments.forEach(async (a) => {
+    if (await loadPdfData(a.id)) return;
+    a.missing = true;
+    renderPdfList();
+  });
+}
+
 // ---------- restore draft ----------
 try {
   const d = JSON.parse(localStorage.getItem(LS.draft));
-  if (d) { $("#title").value = d.title || ""; $("#focus").value = d.focus || ""; sourceEl.value = d.source || ""; }
+  if (d) {
+    $("#title").value = d.title || "";
+    $("#focus").value = d.focus || "";
+    sourceEl.value = d.source || "";
+    restoreAttachments(d.pdfs || []);
+  }
 } catch { /* ignore */ }
 updateCount();

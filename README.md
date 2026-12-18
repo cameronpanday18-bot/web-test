@@ -1,9 +1,10 @@
 # StudyForge
 
-Paste your university lecture notes and get back:
+Paste your university lecture notes, or upload the lecture slides as a PDF, and get back:
 
 - **Study notes**: well-structured notes on the topic, with an overview, key concepts, a key-terms table, worked examples, common mistakes, a summary and exam-style questions. Choose concise, comprehensive or exhaustive. You can copy them, download them as Markdown or print them to PDF.
 - **Quizzes**: multiple choice, true/false and short-answer questions with instant marking, explanations and a quote from your notes for each answer. Retry a quiz, or ask for new questions you haven't seen.
+- **PDF upload**: upload slides or handouts (up to 20 MB and 500 pages in total). Claude reads the PDF itself, so it sees diagrams, equations and scanned pages as well as the text. Uploaded files stay in your browser (IndexedDB) until you remove them.
 - **A library**: everything you make is saved in your browser, so you can come back to it.
 
 The site is plain HTML, CSS and JavaScript, with no build step, so it runs on GitHub Pages as it is.
@@ -38,4 +39,5 @@ Then open <http://localhost:8000>. (Opening `index.html` directly from disk won'
 | `styles.css` | Styling, with light/dark mode and print styles |
 | `js/app.js` | The interface: tabs, generating, quiz marking, library |
 | `js/ai.js` | The prompts and Claude API calls |
+| `js/pdf.js` | Reads PDFs (text extraction with pdf.js) and stores them in the browser |
 | `js/markdown.js` | A small Markdown renderer that escapes all HTML |

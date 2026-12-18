@@ -27,7 +27,7 @@
     <section id="view-input" class="view active">
       <div class="card">
         <h1>Paste your lecture notes</h1>
-        <p class="muted">Paste slides, a transcript or your own notes. You can also load a <code>.txt</code> or <code>.md</code> file.</p>
+        <p class="muted">Paste a transcript or your own notes, or upload lecture slides as a <b>PDF</b>. Claude reads every page of a PDF, diagrams included. You can also load <code>.txt</code> or <code>.md</code> files, or drag files onto the box.</p>
 
         <label class="field">
           <span>Title (optional)</span>
@@ -41,12 +41,13 @@
 
         <label class="field">
           <span>Lecture notes</span>
-          <textarea id="source" rows="16" placeholder="Paste your lecture notes here…"></textarea>
+          <textarea id="source" rows="16" placeholder="Paste your lecture notes here, or drop PDF / text files…"></textarea>
         </label>
+        <ul id="pdfList" class="pdf-list" aria-label="Attached PDFs"></ul>
         <div class="row between">
           <label class="filebtn">
-            <input id="fileInput" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" multiple />
-            📄 Load file(s)
+            <input id="fileInput" type="file" accept=".pdf,application/pdf,.txt,.md,.markdown,text/plain,text/markdown" multiple />
+            📄 Upload PDF or text file(s)
           </label>
           <span id="charCount" class="muted small">0 words</span>
         </div>
