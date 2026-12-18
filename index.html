@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StudyForge: lecture notes into study notes and quizzes</title>
+  <meta name="description" content="Paste your university lecture notes and turn them into full study notes and practice quizzes." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <span>StudyForge</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="input" role="tab">1. Your notes</button>
+      <button class="tab" data-view="notes" role="tab">2. Study notes</button>
+      <button class="tab" data-view="quiz" role="tab">3. Quiz</button>
+      <button class="tab" data-view="library" role="tab">Library</button>
+    </nav>
+    <button id="settingsBtn" class="ghost" title="Settings">⚙ Settings</button>
+  </header>
+
+  <main>
+    <!-- INPUT -->
+    <section id="view-input" class="view active">
+      <div class="card">
+        <h1>Paste your lecture notes</h1>
+        <p class="muted">Paste slides, a transcript or your own notes. You can also load a <code>.txt</code> or <code>.md</code> file.</p>
+
+        <label class="field">
+          <span>Title (optional)</span>
+          <input id="title" type="text" placeholder="e.g. BIOL1001: Week 4, Cell Respiration" />
+        </label>
+
+        <label class="field">
+          <span>Topic to focus on (optional)</span>
+          <input id="focus" type="text" placeholder="e.g. the Krebs cycle. Leave blank to cover everything" />
+        </label>
+
+        <label class="field">
+          <span>Lecture notes</span>
+          <textarea id="source" rows="16" placeholder="Paste your lecture notes here…"></textarea>
+        </label>
+        <div class="row between">
+          <label class="filebtn">
+            <input id="fileInput" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" multiple />
+            📄 Load file(s)
+          </label>
+          <span id="charCount" class="muted small">0 words</span>
+        </div>
+
+        <div class="options">
+          <fieldset>
+            <legend>Study notes</legend>
+            <label class="field inline">
+              <span>Detail</span>
+              <select id="detail">
+                <option value="concise">Concise revision sheet</option>
+                <option value="comprehensive" selected>Comprehensive</option>
+                <option value="exhaustive">Exhaustive (deep dive)</option>
+              </select>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Quiz</legend>
+            <label class="field inline">
+              <span>Questions</span>
+              <select id="numQuestions">
+                <option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option>
+              </select>
+            </label>
+            <label class="field inline">
+              <span>Difficulty</span>
+              <select id="difficulty">
+                <option value="mixed" selected>Mixed</option>
+                <option value="easy">Easy (recall)</option>
+                <option value="medium">Medium (understanding)</option>
+                <option value="hard">Hard (application)</option>
+              </select>
+            </label>
+            <div class="checks">
+              <label><input type="checkbox" class="qtype" value="multiple_choice" checked /> Multiple choice</label>
+              <label><input type="checkbox" class="qtype" value="true_false" checked /> True / false</label>
+              <label><input type="checkbox" class="qtype" value="short_answer" checked /> Short answer</label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="row actions">
+          <button id="genNotesBtn" class="primary">✨ Create study notes</button>
+          <button id="genQuizBtn" class="primary alt">📝 Create quiz</button>
+          <button id="genBothBtn" class="secondary">Do both</button>
+        </div>
+        <p id="inputStatus" class="status" role="status"></p>
+      </div>
+    </section>
+
+    <!-- NOTES -->
+    <section id="view-notes" class="view">
+      <div class="card">
+        <div class="row between wrap">
+          <h1 id="notesTitle">Study notes</h1>
+          <div class="row gap">
+            <button id="copyNotesBtn" class="secondary small" disabled>Copy</button>
+            <button id="downloadNotesBtn" class="secondary small" disabled>Download .md</button>
+            <button id="printNotesBtn" class="secondary small" disabled>Print / PDF</button>
+          </div>
+        </div>
+        <p id="notesStatus" class="status" role="status"></p>
+        <article id="notesOut" class="markdown empty">
+          <p class="muted">No study notes yet. Paste your lecture notes on the first tab and click <b>Create study notes</b>.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- QUIZ -->
+    <section id="view-quiz" class="view">
+      <div class="card">
+        <div class="row between wrap">
+          <h1 id="quizTitle">Quiz</h1>
+          <div class="row gap">
+            <span id="scoreBadge" class="badge hidden"></span>
+            <button id="retryQuizBtn" class="secondary small" disabled>Retry</button>
+            <button id="newQuizBtn" class="secondary small" disabled>New questions</button>
+          </div>
+        </div>
+        <p id="quizStatus" class="status" role="status"></p>
+        <div id="quizOut">
+          <p class="muted">No quiz yet. Paste your lecture notes on the first tab and click <b>Create quiz</b>.</p>
+        </div>
+        <div class="row actions">
+          <button id="submitQuizBtn" class="primary hidden">Check all answers</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section id="view-library" class="view">
+      <div class="card">
+        <div class="row between wrap">
+          <h1>Library</h1>
+          <button id="clearLibraryBtn" class="danger small">Clear library</button>
+        </div>
+        <p class="muted">Everything you make is saved in this browser only.</p>
+        <ul id="libraryList" class="library"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- SETTINGS -->
+  <dialog id="settingsDialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Settings</h2>
+      <p class="muted small">
+        StudyForge runs entirely in your browser. To create notes and quizzes it calls Claude with
+        <b>your own Anthropic API key</b>, which is stored only in this browser (localStorage) and is sent only to
+        <code>api.anthropic.com</code>. Get a key at
+        <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.
+      </p>
+      <label class="field">
+        <span>Anthropic API key</span>
+        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…" />
+      </label>
+      <label class="field">
+        <span>Model</span>
+        <select id="model">
+          <option value="claude-opus-5-5" selected>Claude Opus 5.5 (best quality)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (faster, cheaper)</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest, cheapest)</option>
+        </select>
+      </label>
+      <div class="row between">
+        <button type="button" id="forgetKeyBtn" class="danger small">Forget key</button>
+        <div class="row gap">
+          <button value="cancel" class="secondary">Cancel</button>
+          <button id="saveSettingsBtn" value="save" class="primary">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="footer muted small">
+    StudyForge · AI-generated material can contain mistakes. Check it against your lecture notes.
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
