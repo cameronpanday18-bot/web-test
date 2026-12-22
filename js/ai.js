@@ -205,3 +205,59 @@ function validQuestion(q) {
   return Array.isArray(q.options) && q.options.length >= 2 &&
     Number.isInteger(q.correct_index) && q.correct_index >= 0 && q.correct_index < q.options.length;
 }
+
+const CARDS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["cards"],
+  properties: {
+    cards: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["front", "back", "source_quote"],
+        properties: {
+          front: { type: "string", description: "One question, term or prompt" },
+          back: { type: "string", description: "The answer: short, at most 2-3 sentences" },
+          source_quote: { type: "string", description: "A short verbatim quote from the lecture material this card comes from, with its page in brackets if it came from a PDF, e.g. (p. 4)" },
+        },
+      },
+    },
+  },
+};
+
+const CARDS_SYSTEM = `You make flashcards for a university student from their own lecture material.
+
+Rules:
+- Every card must come from the student's material, in its terminology and notation. Don't add facts it doesn't contain.
+- One idea per card. Keep the front a clear question or prompt, and the back short enough to recall in one go.
+- Cover the material: key terms and definitions, processes and their steps, causes and effects, comparisons, formulas and what their symbols mean, and the examples used.
+- Mix "what is" cards with "why" and "how" cards. Avoid yes/no questions and cards that give away their answer.
+- No duplicates.`;
+
+export async function generateFlashcards({ apiKey, model, source, pdfs = [], focus, numCards, avoid = [] }) {
+  const client = makeClient(apiKey);
+  let ask = `Make exactly ${numCards} flashcards from this material.`;
+  if (focus) ask += ` Focus on this topic: "${focus}".`;
+  if (avoid.length) ask += `\n\nThe student already has cards for these, so make different ones:\n${avoid.map((f) => `- ${f}`).join("\n")}`;
+  const stream = client.beta.messages.stream({
+    ...baseParams(model),
+    max_tokens: 32000,
+    output_config: { effort: "medium", format: { type: "json_schema", schema: CARDS_SCHEMA } },
+    system: CARDS_SYSTEM,
+    messages: [{ role: "user", content: lectureContent(source, pdfs, ask) }],
+  });
+  const message = await stream.finalMessage();
+  checkStop(message);
+  if (message.stop_reason === "max_tokens") throw new Error("Too many cards to finish in one go. Try fewer.");
+  let out;
+  try {
+    out = JSON.parse(textOf(message));
+  } catch {
+    throw new Error("Claude's flashcards came back in an unexpected format. Please try again.");
+  }
+  const cards = (out.cards || []).filter((c) => c?.front?.trim() && c?.back?.trim());
+  if (!cards.length) throw new Error("No usable flashcards came back. Please try again.");
+  return cards;
+}

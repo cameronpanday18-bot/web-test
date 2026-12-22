@@ -4,6 +4,7 @@ Paste your university lecture notes, or upload the lecture slides as a PDF, and 
 
 - **Study notes**: well-structured notes on the topic, with an overview, key concepts, a key-terms table, worked examples, common mistakes, a summary and exam-style questions. Choose concise, comprehensive or exhaustive. You can copy them, download them as Markdown or print them to PDF.
 - **Quizzes**: multiple choice, true/false and short-answer questions with instant marking, explanations and a quote from your notes for each answer. Retry a quiz, or ask for new questions you haven't seen.
+- **Flashcards**: Claude makes a deck of flashcards from your own notes and PDFs, each with the passage it came from. Study them with spaced repetition: cards you know come back less often, and cards you miss come back sooner. You can make more cards from the same notes, edit any card into your own words, write your own, turn a quiz question or a passage of your study notes into a card, and export a deck as CSV for Anki or Quizlet.
 - **PDF upload**: upload slides or handouts (up to 20 MB and 500 pages in total). Claude reads the PDF itself, so it sees diagrams, equations and scanned pages as well as the text. Uploaded files stay in your browser (IndexedDB) until you remove them.
 - **A library**: everything you make is saved in your browser, so you can come back to it.
 
@@ -39,5 +40,6 @@ Then open <http://localhost:8000>. (Opening `index.html` directly from disk won'
 | `styles.css` | Styling, with light/dark mode and print styles |
 | `js/app.js` | The interface: tabs, generating, quiz marking, library |
 | `js/ai.js` | The prompts and Claude API calls |
+| `js/flashcards.js` | Flashcard decks: studying, spaced repetition, editing, CSV export |
 | `js/pdf.js` | Reads PDFs (text extraction with pdf.js) and stores them in the browser |
 | `js/markdown.js` | A small Markdown renderer that escapes all HTML |

@@ -1,5 +1,6 @@
-import { generateNotes, generateQuiz, friendlyError } from "./ai.js";
+import { generateNotes, generateQuiz, generateFlashcards, friendlyError } from "./ai.js";
 import { renderMarkdown, escapeHtml } from "./markdown.js";
+import { initFlashcards, openCardEditor, renderFlashcards, addCards, deckFronts, showDeck } from "./flashcards.js";
 import { readPdf, savePdfData, loadPdfData, deletePdfData, MAX_PDF_BYTES, MAX_PDF_PAGES } from "./pdf.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -25,6 +26,7 @@ function showView(name) {
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   if (name === "library") renderLibrary();
+  if (name === "flashcards") renderFlashcards();
   window.scrollTo({ top: 0 });
 }
 $$(".tab").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
@@ -177,7 +179,7 @@ function readInput() {
 
 function setBusy(on) {
   busy = on;
-  ["#genNotesBtn", "#genQuizBtn", "#genBothBtn", "#newQuizBtn"].forEach((s) => ($(s).disabled = on));
+  ["#genNotesBtn", "#genQuizBtn", "#genCardsBtn", "#genBothBtn", "#newQuizBtn", "#moreCardsBtn"].forEach((s) => ($(s).disabled = on));
   if (!on) $("#newQuizBtn").disabled = !current.quiz;
 }
 
@@ -257,6 +259,23 @@ $("#downloadNotesBtn").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 $("#printNotesBtn").addEventListener("click", () => window.print());
+
+// Turn a passage the student selects in their notes into the back of a card;
+// they write the question on the front themselves.
+let notesSelection = "";
+document.addEventListener("selectionchange", () => {
+  const sel = document.getSelection();
+  const inNotes = sel && !sel.isCollapsed && $("#notesOut").contains(sel.anchorNode) && $("#notesOut").contains(sel.focusNode);
+  notesSelection = inNotes ? sel.toString().trim() : "";
+  $("#cardFromSelBtn").disabled = !notesSelection;
+});
+// Keep the selection when the button is pressed.
+$("#cardFromSelBtn").addEventListener("mousedown", (e) => e.preventDefault());
+$("#cardFromSelBtn").addEventListener("click", () => {
+  if (notesSelection) openCardEditor({ back: notesSelection, deck: deckName() });
+});
+
+const deckName = () => current.title || $("#title").value.trim() || "General";
 
 // ---------- quiz ----------
 function quizOptions() {
@@ -405,7 +424,12 @@ function showFeedback(i) {
       <p>${escapeHtml(q.explanation)}</p>
       ${q.source_quote ? `<div class="source">From your notes: “${escapeHtml(q.source_quote)}”</div>` : ""}
       ${selfmark}
+      <div class="makecard"><button class="secondary small" data-makecard>＋ Flashcard</button></div>
     </div>`;
+  slot.querySelector("[data-makecard]").addEventListener("click", () => {
+    const answer = q.type === "short_answer" ? q.model_answer : q.options[q.correct_index];
+    openCardEditor({ front: q.question, back: answer, deck: deckName() });
+  });
   slot.querySelectorAll("[data-mark]").forEach((b) =>
     b.addEventListener("click", () => {
       a.correct = b.dataset.mark === "1";
@@ -443,12 +467,65 @@ $("#retryQuizBtn").addEventListener("click", () => {
 });
 $("#newQuizBtn").addEventListener("click", () => runQuiz({ fresh: true }));
 
+// ---------- flashcards ----------
+// The study set a deck was made from: the current one or one in the library.
+function sessionForDeck(deck) {
+  if (current.deck === deck && (current.source || current.pdfs?.length)) return current;
+  return loadLibrary().find((e) => e.deck === deck && (e.source || e.pdfs?.length)) || null;
+}
+
+async function runCards({ deck: moreFor } = {}) {
+  const creds = credentials();
+  if (!creds) return false;
+  let session;
+  if (moreFor) {
+    const found = sessionForDeck(moreFor);
+    if (!found) return false;
+    if (found !== current) openEntry(found.id, { stay: true });
+    session = current;
+  } else {
+    session = readInput();
+  }
+  if (!session) return false;
+  const deck = session.deck || deckName();
+  setBusy(true);
+  showView("flashcards");
+  const status = $("#cardsStatus");
+  setStatus(status, "Making flashcards from your notes… this can take a minute.", "busy");
+  setStatus($("#inputStatus"), "");
+  try {
+    const cards = await generateFlashcards({
+      ...creds,
+      source: session.source,
+      pdfs: await pdfsForRequest(session.pdfs || []),
+      focus: session.focus,
+      numCards: Number($("#numCards").value),
+      avoid: deckFronts(deck).slice(-150),
+    });
+    const added = addCards(cards, deck);
+    session.deck = deck;
+    session.cards = (session.cards || 0) + added;
+    if (!session.title) { session.title = deck; $("#title").value = deck; }
+    saveToLibrary();
+    showDeck(deck);
+    setStatus(status, `Added ${added} flashcard${added === 1 ? "" : "s"} to “${deck}”. Click “Study due cards” to start.`);
+    return true;
+  } catch (err) {
+    setStatus(status, friendlyError(err), "error");
+    return false;
+  } finally {
+    setBusy(false);
+    renderFlashcards();
+  }
+}
+
 // ---------- generate buttons ----------
 $("#genNotesBtn").addEventListener("click", () => !busy && runNotes());
 $("#genQuizBtn").addEventListener("click", () => !busy && runQuiz());
+$("#genCardsBtn").addEventListener("click", () => !busy && runCards());
 $("#genBothBtn").addEventListener("click", async () => {
   if (busy) return;
-  if (await runNotes()) await runQuiz();
+  if ((await runNotes()) && (await runQuiz())) await runCards();
 });
 
 // ---------- library ----------
@@ -481,7 +558,8 @@ function renderLibrary() {
   const ul = $("#libraryList");
   if (!lib.length) { ul.innerHTML = '<li class="muted">Nothing saved yet.</li>'; return; }
   ul.innerHTML = lib.map((e) => {
-    const parts = [e.notes ? "study notes" : "", e.quiz ? `${e.quiz.questions.length}-question quiz` : ""].filter(Boolean).join(" + ") +
+    const parts = [e.notes ? "study notes" : "", e.quiz ? `${e.quiz.questions.length}-question quiz` : "",
+      e.cards ? `${e.cards} flashcards` : ""].filter(Boolean).join(" + ") +
       ((e.pdfs || []).length ? ` · from ${e.pdfs.map((p) => p.name).join(", ")}` : "");
     return `<li>
       <div><div class="ltitle">${escapeHtml(e.title || "Untitled")}</div>
@@ -500,7 +578,7 @@ function renderLibrary() {
     renderLibrary();
   }));
 }
-function openEntry(id) {
+function openEntry(id, { stay = false } = {}) {
   const e = loadLibrary().find((x) => x.id === id);
   if (!e) return;
   current = { ...newSession(), ...e, answers: e.answers || {} };
@@ -511,7 +589,7 @@ function openEntry(id) {
   saveDraft();
   renderNotes();
   renderQuiz();
-  showView(current.notes ? "notes" : "quiz");
+  if (!stay) showView(current.notes ? "notes" : current.quiz ? "quiz" : "flashcards");
 }
 $("#clearLibraryBtn").addEventListener("click", () => {
   if (confirm("Delete everything in your library? This can't be undone.")) {
@@ -533,6 +611,12 @@ function restoreAttachments(list) {
     renderPdfList();
   });
 }
+
+initFlashcards({
+  defaultDeck: deckName,
+  canMakeMore: (deck) => !!sessionForDeck(deck),
+  onMakeMore: (deck) => !busy && runCards({ deck }),
+});
 
 // ---------- restore draft ----------
 try {
